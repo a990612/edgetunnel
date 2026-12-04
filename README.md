@@ -223,3 +223,5 @@
 ---
 
 **如果您觉得项目对您有帮助，请给一个 Star 🌟，这是对我最大的鼓励！**
+
+部署目标：muse-node-2（Cloudflare Workers Builds 触发构建用）
