@@ -1,4 +1,42 @@
 ﻿const Version = '2026-11-24 19:46:56';
+
+// ===== 修复垫片（Muse）：Workers 的 WebCrypto 不支持 MD5，凡 MD5 摘要改走纯 JS 实现，避免请求入口抛错 =====
+function __md5Bytes(input) {
+	const S = [7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21];
+	const K = [];
+	for (let i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296);
+	const origLen = input.length, bitLen = origLen * 8;
+	let total = origLen + 1;
+	while (total % 64 !== 56) total++;
+	total += 8;
+	const msg = new Uint8Array(total);
+	msg.set(input);
+	msg[origLen] = 0x80;
+	const dv = new DataView(msg.buffer);
+	dv.setUint32(total - 8, bitLen >>> 0, true);
+	dv.setUint32(total - 4, Math.floor(bitLen / 4294967296), true);
+	let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+	const M = new Uint32Array(16);
+	for (let off = 0; off < total; off += 64) {
+		for (let j = 0; j < 16; j++) M[j] = dv.getUint32(off + j * 4, true);
+		let A = a0, B = b0, C = c0, D = d0;
+		for (let i = 0; i < 64; i++) {
+			let F, g;
+			if (i < 16) { F = (B & C) | (~B & D); g = i; }
+			else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+			else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; }
+			else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+			F = (F + A + K[i] + M[g]) | 0;
+			A = D; D = C; C = B;
+			B = (B + ((F << S[i]) | (F >>> (32 - S[i])))) | 0;
+		}
+		a0 = (a0 + A) | 0; b0 = (b0 + B) | 0; c0 = (c0 + C) | 0; d0 = (d0 + D) | 0;
+	}
+	const out = new Uint8Array(16), odv = new DataView(out.buffer);
+	odv.setUint32(0, a0 >>> 0, true); odv.setUint32(4, b0 >>> 0, true); odv.setUint32(8, c0 >>> 0, true); odv.setUint32(12, d0 >>> 0, true);
+	return out;
+}
+async function MD5摘要(数据) { return __md5Bytes(数据 instanceof Uint8Array ? 数据 : new Uint8Array(数据)).buffer; }
 let config_JSON, 缓存SOCKS5白名单 = null, 调试日志打印 = false;
 let SOCKS5白名单 = ['*tapecontent.net', '*cloudatacdn.com', '*loadshare.org', '*cdn-centaurus.com', 'scholar.google.com'];
 const Pages静态页面 = 'https://edt-pages.github.io', EDT_版本号 = Number(String(Version).replace(/\D+/g, ''));
@@ -2131,7 +2169,7 @@ async function SS派生主密钥(passwordText, keyLen) {
 		while (result.byteLength < keyLen) {
 			const input = new Uint8Array(prev.byteLength + pwBytes.byteLength);
 			input.set(prev, 0); input.set(pwBytes, prev.byteLength);
-			prev = new Uint8Array(await crypto.subtle.digest('MD5', input));
+			prev = new Uint8Array(await MD5摘要(input));
 			result = 拼接字节数据(result, prev);
 		}
 		return result.slice(0, keyLen);
@@ -3391,7 +3429,7 @@ async function hmac(hash, key, data) {
 	const cryptoKey = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash }, !1, ["sign"]);
 	return new Uint8Array(await crypto.subtle.sign("HMAC", cryptoKey, data))
 }
-async function digestBytes(hash, data) { return new Uint8Array(await crypto.subtle.digest(hash, data)) }
+async function digestBytes(hash, data) { if (String(hash).toUpperCase() === 'MD5') return __md5Bytes(data instanceof Uint8Array ? data : new Uint8Array(data)); return new Uint8Array(await crypto.subtle.digest(hash, data)) }
 async function tls12Prf(secret, label, seed, length, hash = "SHA-256") {
 	const labelSeed = concatBytes(textEncoder.encode(label), seed);
 	let output = new Uint8Array(0),
@@ -4212,7 +4250,7 @@ async function turnConnect(proxy, targetHost, targetPort, TCP连接) {
 			if (!realmBytes || !nonce?.byteLength) throw new Error('TURN authentication challenge is missing realm or nonce');
 
 			const realm = textDecoder.decode(realmBytes);
-			integrityKey = new Uint8Array(await crypto.subtle.digest('MD5', textEncoder.encode(`${proxy.username}:${realm}:${proxy.password}`)));
+			integrityKey = new Uint8Array(await MD5摘要(textEncoder.encode(`${proxy.username}:${realm}:${proxy.password}`)));
 			authAttributes = [
 				createTurnStunAttribute(TURN_STUN_ATTR.USERNAME, textEncoder.encode(proxy.username)),
 				createTurnStunAttribute(TURN_STUN_ATTR.REALM, textEncoder.encode(realm)),
@@ -5409,11 +5447,11 @@ function 掩码敏感信息(文本, 前缀长度 = 3, 后缀长度 = 2) {
 async function MD5MD5(文本) {
 	const 编码器 = new TextEncoder();
 
-	const 第一次哈希 = await crypto.subtle.digest('MD5', 编码器.encode(文本));
+	const 第一次哈希 = await MD5摘要(编码器.encode(文本));
 	const 第一次哈希数组 = Array.from(new Uint8Array(第一次哈希));
 	const 第一次十六进制 = 第一次哈希数组.map(字节 => 字节.toString(16).padStart(2, '0')).join('');
 
-	const 第二次哈希 = await crypto.subtle.digest('MD5', 编码器.encode(第一次十六进制.slice(7, 27)));
+	const 第二次哈希 = await MD5摘要(编码器.encode(第一次十六进制.slice(7, 27)));
 	const 第二次哈希数组 = Array.from(new Uint8Array(第二次哈希));
 	const 第二次十六进制 = 第二次哈希数组.map(字节 => 字节.toString(16).padStart(2, '0')).join('');
 
